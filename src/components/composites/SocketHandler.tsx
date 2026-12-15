@@ -96,27 +96,31 @@ export function SocketHandler() {
     if (inputsResponses.length === 0) return;
 
     // build and runExerciseTests may await a consumables check before emitting
-    // "build"/"test": wait for them so "input" is still sent after.
+    // "build"/"test": wait for them so "input" is still sent after. The finally
+    // keeps sending "input" and clearing the answers even if they fail.
     const emitResponses = async () => {
-      if (nextAction === "build") {
-        await build(t("Running..."), inputsResponses);
-      }
+      try {
+        if (nextAction === "build") {
+          await build(t("Running..."), inputsResponses);
+        }
 
-      if (nextAction === "test") {
-        await runExerciseTests(
-          {
-            targetButton: "feedback",
-            toast: true,
-          },
-          inputsResponses
-        );
-      }
-      compilerSocket.emit("input", {
-        inputs: inputsResponses,
-        exerciseSlug: exercises[Number(currentExercisePosition)].slug,
-      });
+        if (nextAction === "test") {
+          await runExerciseTests(
+            {
+              targetButton: "feedback",
+              toast: true,
+            },
+            inputsResponses
+          );
+        }
+      } finally {
+        compilerSocket.emit("input", {
+          inputs: inputsResponses,
+          exerciseSlug: exercises[Number(currentExercisePosition)].slug,
+        });
 
-      setInputsResponses([]);
+        setInputsResponses([]);
+      }
     };
 
     if (shouldWeSend) {

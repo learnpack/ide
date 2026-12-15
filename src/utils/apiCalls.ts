@@ -83,6 +83,12 @@ export const createSession = async (
   }
 };
 
+/**
+ * Upper bound for the consumables request. Run and Test wait for it when the
+ * cached balance is 0, so a hung network must not block them for minutes.
+ */
+const CONSUMABLES_TIMEOUT_MS = 10000;
+
 export async function getConsumables(token: string): Promise<any> {
   const url = `${BREATHECODE_HOST}/v1/payments/me/service/consumable?virtual=true`;
 
@@ -91,7 +97,10 @@ export async function getConsumables(token: string): Promise<any> {
   };
 
   try {
-    const response = await axios.get(url, { headers });
+    const response = await axios.get(url, {
+      headers,
+      timeout: CONSUMABLES_TIMEOUT_MS,
+    });
     return response.data;
   } catch (error) {
     console.error("Error fetching consumables:", describeError(error));
