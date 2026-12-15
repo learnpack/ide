@@ -1,6 +1,6 @@
 import { describeError } from "./logging";
 import { TEnvironment } from "../managers/EventProxy";
-import { TPossibleParams, TSidebar } from "./storeTypes";
+import { TPossibleParams, TSidebar, TUserConsumables } from "./storeTypes";
 // @ts-ignore
 import TaskLists from "markdown-it-task-lists";
 import TagManager from "react-gtm-module";
@@ -418,6 +418,10 @@ export const countConsumables = (
   // Return the available units or 0 if not found
   return consumable ? consumable.balance.unit : 0;
 };
+
+/** True when the user can still compile: some balance left, or unlimited (-1). */
+export const hasAiCompilations = (consumables: TUserConsumables): boolean =>
+  consumables.ai_compilation > 0 || consumables.ai_compilation === -1;
 
 export function hashText(text: string, callback: (hash: string) => void) {
   console.log(text, "TEXT TO HASH");

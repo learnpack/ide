@@ -95,13 +95,15 @@ export function SocketHandler() {
     if (!compilerSocket) return;
     if (inputsResponses.length === 0) return;
 
-    const emitResponses = () => {
+    // build and runExerciseTests may await a consumables check before emitting
+    // "build"/"test": wait for them so "input" is still sent after.
+    const emitResponses = async () => {
       if (nextAction === "build") {
-        build(t("Running..."), inputsResponses);
+        await build(t("Running..."), inputsResponses);
       }
 
       if (nextAction === "test") {
-        runExerciseTests(
+        await runExerciseTests(
           {
             targetButton: "feedback",
             toast: true,
@@ -118,7 +120,7 @@ export function SocketHandler() {
     };
 
     if (shouldWeSend) {
-      emitResponses();
+      void emitResponses();
       setShouldWeSend(false);
     }
   }, [shouldWeSend, compilerSocket]);
