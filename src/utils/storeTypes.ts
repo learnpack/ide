@@ -196,7 +196,7 @@ export type TUser = {
   };
 };
 
-type TUserConsumables = {
+export type TUserConsumables = {
   [key: string]: number;
 };
 
@@ -391,6 +391,8 @@ export interface IStore {
   useConsumable: (consumableSlug: TConsumableSlug) => Promise<boolean>;
   setUser: (user: TUser) => void;
   getUserConsumables: () => Promise<any>;
+  refreshUserConsumables: () => Promise<TUserConsumables | undefined>;
+  ensureAiCompilations: () => Promise<boolean | null>;
   setShowSidebar: (show: boolean) => void;
   setRigoContext: (context: Partial<TRigoContext>) => void;
   toggleRigo: (opts?: ToggleRigoOpts) => void;

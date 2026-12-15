@@ -21,6 +21,7 @@ import {
   setQueryParams,
   MissingRigobotAccountError,
   countConsumables,
+  hasAiCompilations,
   removeParam,
   reportDataLayer,
   remakeMarkdown,
@@ -97,6 +98,12 @@ type TFile = {
 };
 
 const HOST = getHost();
+
+/**
+ * True while ensureAiCompilations is re-fetching the balance. A Run or Test click
+ * that arrives meanwhile is ignored, so a double click doesn't compile twice.
+ */
+let consumablesCheckInFlight = false;
 
 /** Debounce delay (ms) for persisting file content to bucket in creator mode. */
 const BUCKET_SAVE_DEBOUNCE_MS = 1500;
@@ -2116,40 +2123,47 @@ The user's set up the application in "${language}" language, give your feedback 
   },
   build: async (buildText, submittedInputs = []) => {
     const {
+      bc_token,
+      token: rigoToken,
+      environment,
+      mode,
+      setOpenedModals,
+    } = get();
+
+    if (!Boolean(bc_token) || !Boolean(rigoToken)) {
+      setOpenedModals({ mustLogin: true });
+      return;
+    }
+
+    // The balance is cached at login and may be stale (e.g. free-plan consumables
+    // created a few seconds later): only when it says 0, ask breathecode again.
+    if (
+      isWebStudentEnvironment(environment, mode) &&
+      !hasAiCompilations(get().userConsumables)
+    ) {
+      const hasCompilations = await get().ensureAiCompilations();
+      if (hasCompilations === null) return;
+      if (!hasCompilations) {
+        setOpenedModals({ limitReached: true });
+        get().reportEnrichDataLayer("learnpack_consumable_depleted ", {
+          service_slug: "ai_compilation",
+        });
+        return;
+      }
+    }
+
+    // Read the rest after the check: it may have awaited a request.
+    const {
       setBuildButtonPrompt,
       compilerSocket,
       getCurrentExercise,
       editorTabs,
       token,
       updateEditorTabs,
-      setOpenedModals,
       setEditorTabs,
-      environment,
-      userConsumables,
-      bc_token,
       toastFromStatus,
       reportEnrichDataLayer,
-      mode,
     } = get();
-
-    if (!Boolean(bc_token) || !Boolean(token)) {
-      setOpenedModals({ mustLogin: true });
-      return;
-    }
-
-    if (
-      isWebStudentEnvironment(environment, mode) &&
-      !(
-        userConsumables.ai_compilation > 0 ||
-        userConsumables.ai_compilation === -1
-      )
-    ) {
-      setOpenedModals({ limitReached: true });
-      reportEnrichDataLayer("learnpack_consumable_depleted ", {
-        service_slug: "ai_compilation",
-      });
-      return;
-    }
 
     if (editorTabs.find((tab) => tab.name === "terminal")) {
       // change the  content of the terminal tab to a empty string
@@ -2183,38 +2197,44 @@ The user's set up the application in "${language}" language, give your feedback 
   },
   runExerciseTests: async (opts, submittedInputs = []) => {
     const {
+      bc_token,
+      token: rigoToken,
+      environment,
+      mode,
+      setOpenedModals,
+    } = get();
+
+    if (!Boolean(rigoToken) || !Boolean(bc_token)) {
+      setOpenedModals({ mustLogin: true });
+      return;
+    }
+
+    // Same check as build: re-fetch the cached balance only when it says 0.
+    if (
+      isWebStudentEnvironment(environment, mode) &&
+      !hasAiCompilations(get().userConsumables)
+    ) {
+      const hasCompilations = await get().ensureAiCompilations();
+      if (hasCompilations === null) return;
+      if (!hasCompilations) {
+        setOpenedModals({ limitReached: true });
+        return;
+      }
+    }
+
+    // Read the rest after the check: it may have awaited a request.
+    const {
       compilerSocket,
       getCurrentExercise,
       setFeedbackButtonProps,
       toastFromStatus,
       token,
       updateEditorTabs,
-      setOpenedModals,
       editorTabs,
       language,
       setEditorTabs,
-      bc_token,
-      environment,
-      userConsumables,
       currentContent,
-      mode,
     } = get();
-
-    if (!Boolean(token) || !Boolean(bc_token)) {
-      setOpenedModals({ mustLogin: true });
-      return;
-    }
-
-    if (
-      isWebStudentEnvironment(environment, mode) &&
-      !(
-        userConsumables.ai_compilation > 0 ||
-        userConsumables.ai_compilation === -1
-      )
-    ) {
-      setOpenedModals({ limitReached: true });
-      return;
-    }
 
     if (editorTabs.find((tab) => tab.name === "terminal")) {
       // change the  content of the terminal tab to a empty string
@@ -3110,30 +3130,51 @@ The user's set up the application in "${language}" language, give your feedback 
     }
     return result;
   },
-  getUserConsumables: async () => {
-    const { bc_token, environment, checkParams } = get();
+  refreshUserConsumables: async () => {
+    const { bc_token } = get();
 
     if (!bc_token) {
-      return;
+      return undefined;
     }
     const consumables = await getConsumables(bc_token);
-    console.log(consumables, "Consumables");
-    const ai_compilation = countConsumables(consumables, "ai-compilation");
-    const ai_conversation_message = countConsumables(
-      consumables,
-      "ai-conversation-message"
-    );
-    const ai_generation = countConsumables(consumables, "ai-generation");
+    const userConsumables = {
+      ai_compilation: countConsumables(consumables, "ai-compilation"),
+      ai_conversation_message: countConsumables(
+        consumables,
+        "ai-conversation-message"
+      ),
+      ai_generation: countConsumables(consumables, "ai-generation"),
+    };
 
-    //const ai_generation = -1;
+    set({ userConsumables });
+    return userConsumables;
+  },
+  ensureAiCompilations: async () => {
+    if (consumablesCheckInFlight) {
+      return null;
+    }
+    consumablesCheckInFlight = true;
+    try {
+      await get().refreshUserConsumables();
+    } catch (error) {
+      console.error(
+        "Error refreshing consumables, using the cached balance:",
+        describeError(error)
+      );
+    } finally {
+      consumablesCheckInFlight = false;
+    }
+    return hasAiCompilations(get().userConsumables);
+  },
+  getUserConsumables: async () => {
+    const { environment, checkParams, refreshUserConsumables } = get();
 
-    set({
-      userConsumables: {
-        ai_compilation,
-        ai_conversation_message,
-        ai_generation,
-      },
-    });
+    const userConsumables = await refreshUserConsumables();
+    if (!userConsumables) {
+      return;
+    }
+    const { ai_compilation, ai_conversation_message, ai_generation } =
+      userConsumables;
 
     console.table({ ai_compilation, ai_conversation_message, ai_generation });
 
