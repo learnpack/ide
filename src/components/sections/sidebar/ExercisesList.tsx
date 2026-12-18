@@ -21,10 +21,17 @@ import { RigoMessage } from "@/components/Creator/RealtimeImage";
 import { AutoResizeTextarea } from "@/components/composites/AutoResizeTextarea/AutoResizeTextarea";
 import TelemetryManager from "@/managers/telemetry";
 import { Icon } from "@/components/Icon";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { LessonSearch } from "./LessonSearch";
 import { getLessonsLoad } from "./lessonsLoad";
 import { getLessonKind, hasQuestions, isCodeChallenge } from "@/utils/lessonKind";
 import { LessonStatusIcon } from "./LessonStatusIcon";
+import { findLessonForStep, getStepBusyReason, StepBusy } from "@/utils/stepActivity";
+import axios from "axios";
 interface IExerciseList {
   closeSidebar: () => void;
   mode: "creator" | "student";
@@ -174,6 +181,7 @@ export default function ExercisesList({ closeSidebar, mode }: IExerciseList) {
   const {
     exercises,
     getSidebar,
+    getSyllabus,
     sidebar,
     token,
     language,
@@ -181,6 +189,7 @@ export default function ExercisesList({ closeSidebar, mode }: IExerciseList) {
   } = useStore((state) => ({
     exercises: state.exercises,
     getSidebar: state.getSidebar,
+    getSyllabus: state.getSyllabus,
     sidebar: state.sidebar,
     token: state.token,
     language: state.language,
@@ -303,9 +312,10 @@ export default function ExercisesList({ closeSidebar, mode }: IExerciseList) {
         toast.success("Syllabus is already in sync!", { id: toastId });
       }
       
-      // Refresh sidebar
+      // Refresh sidebar and syllabus
       await getSidebar();
-    
+      await getSyllabus();
+
     } catch (error) {
       toast.error("Error synchronizing syllabus", { id: toastId });
     }
@@ -391,7 +401,13 @@ interface IExerciseProps {
   codeChallenge: boolean;
   /** Whether the README has questions; undefined until it is loaded */
   questions: boolean | undefined;
+  /** README file by language, as GET /config lists them */
+  translations?: Record<string, string>;
 }
+
+// The message for a step the server will not rename now.
+const busyMessage = (busy: StepBusy, t: ReturnType<typeof useTranslation>["t"]) =>
+  t(`step-busy-${busy.reason}`, { languages: busy.languages.join(", ") });
 
 function ExerciseCard({
   title,
@@ -404,6 +420,7 @@ function ExerciseCard({
   syllabus,
   codeChallenge,
   questions,
+  translations,
 }: IExerciseProps) {
   const { t } = useTranslation();
   const titleInputRef = useRef<HTMLInputElement>(null);
@@ -411,20 +428,57 @@ function ExerciseCard({
     handlePositionChange,
     fetchExercises,
     getCurrentExercise,
+    getSidebar,
+    getSyllabus,
     sidebar,
     language,
+    syncNotifications,
   } = useStore((state) => ({
     handlePositionChange: state.handlePositionChange,
     fetchExercises: state.fetchExercises,
     getCurrentExercise: state.getCurrentExercise,
+    getSidebar: state.getSidebar,
+    getSyllabus: state.getSyllabus,
     sidebar: state.sidebar,
     language: state.language,
+    syncNotifications: state.syncNotifications,
   }));
 
   const [isEditing, setIsEditing] = useState(false);
 
   // Get lesson display info (ID and translated/formatted title)
   const { id, formattedTitle } = getLessonDisplayInfo(slug, sidebar, language, title);
+
+  // The number exactly as the folder has it ("03.10", not "3.1"), so editing
+  // only the name does not renumber the step by accident.
+  const folderNumber = slug.split("-")[0];
+  const initialInput = `${folderNumber} ${formattedTitle}`;
+
+  const handleRenameError = async (error: unknown, toastId: string) => {
+    const data = axios.isAxiosError(error) ? error.response?.data : undefined;
+    if (data?.code === "STEP_BUSY") {
+      // The input stays open with what was typed: it can be saved once the
+      // work is done.
+      toast(
+        busyMessage({ reason: data.reason, languages: data.languages || [] }, t),
+        { id: toastId, icon: "⏳", duration: 6000 }
+      );
+      await getSyllabus();
+      return;
+    }
+
+    if (data?.code === "STEP_EXISTS") {
+      toast.error(t("step-exists"), { id: toastId });
+      return;
+    }
+
+    if (data?.code === "INVALID_STEP_SLUG") {
+      toast.error(t("invalidTitleFormatExplanation"), { id: toastId });
+      return;
+    }
+
+    toast.error(t("errorRenamingExercise"), { id: toastId });
+  };
 
   const handleEdit = async () => {
     if (isEditing) {
@@ -435,6 +489,7 @@ function ExerciseCard({
         return;
       }
       newTitle = newTitle?.trim();
+      const typedName = newTitle.replace(/^\d{1,2}(?:\.\d{1,2})?\s*-?\s*/, "").trim();
       newTitle = newTitle.replace(/_/g, "-");
       newTitle = slugify(newTitle);
 
@@ -447,13 +502,41 @@ function ExerciseCard({
         toast.error(t("invalidExerciseName"), { id: toastId });
         return;
       }
+
+      // An untouched name keeps the folder name, whatever language the
+      // sidebar shows it in: only the number changes.
+      const nameChanged = typedName !== formattedTitle;
+      const newNumber = fixedTitle.split("-")[0];
+      const newSlug = nameChanged
+        ? fixedTitle
+        : `${newNumber}-${slug.slice(folderNumber.length + 1)}`;
+
+      if (newSlug === slug) {
+        toast.dismiss(toastId);
+        setIsEditing(false);
+        return;
+      }
+
       try {
-        await renameExercise(slug, fixedTitle);
+        await renameExercise(
+          slug,
+          newSlug,
+          nameChanged ? typedName : undefined,
+          nameChanged ? language : undefined
+        );
+        const wasCurrent = getCurrentExercise()?.slug === slug;
         setIsEditing(false);
         toast.success(t("exerciseRenamed"), { id: toastId });
         await fetchExercises();
+        await Promise.all([getSidebar(), getSyllabus()]);
+        if (wasCurrent) {
+          const newPosition = useStore
+            .getState()
+            .exercises.findIndex((exercise) => exercise.slug === newSlug);
+          if (newPosition !== -1) handlePositionChange(newPosition);
+        }
       } catch (e) {
-        toast.error(t("errorRenamingExercise"), { id: toastId });
+        await handleRenameError(e, toastId);
       }
     } else {
       setIsEditing(true);
@@ -463,11 +546,16 @@ function ExerciseCard({
     }
   };
 
-  const index = title.split("-")[0];
-
-  const foundInSyllabus = syllabus?.lessons?.find((lesson) => {
-    return lesson.id === index;
-  });
+  const foundInSyllabus = findLessonForStep(syllabus?.lessons, slug);
+  // Generating keeps its own spinner below; translating or syncing leaves the
+  // step visible but not renamable until the work is done.
+  const busy = getStepBusyReason(
+    foundInSyllabus,
+    slug,
+    syncNotifications,
+    Object.keys(translations || {})
+  );
+  const busyWriting = busy && busy.reason !== "generating" ? busy : null;
 
   const current = getCurrentExercise();
   const isCurrent = current.slug === slug;
@@ -540,7 +628,7 @@ function ExerciseCard({
           <input
             className="padding-small rounded bg-transparent"
             type="text"
-            defaultValue={`${id} ${formattedTitle}`}
+            defaultValue={initialInput}
             ref={titleInputRef}
           // onChange={(e) => setTitle(e.target.value)}
           />
@@ -583,16 +671,42 @@ function ExerciseCard({
         {mode === "student" && (
           <LessonStatusIcon kind={lessonKind} done={isDone} />
         )}
+        {mode === "creator" && busyWriting && !isEditing && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span className="d-flex align-center svg-gray">
+                <Icon
+                  name={busyWriting.reason === "translating" ? "Languages" : "RefreshCw"}
+                  size={16}
+                  className="animate-pulse"
+                />
+              </span>
+            </TooltipTrigger>
+            <TooltipContent className="max-w-[200px]" side="top">
+              <p className="whitespace-normal break-words">{busyMessage(busyWriting, t)}</p>
+            </TooltipContent>
+          </Tooltip>
+        )}
         {mode === "creator" &&
           (!foundInSyllabus ||
             (foundInSyllabus && foundInSyllabus.generated)) && (
             <>
               <SimpleButton
-                extraClass=""
+                extraClass={busyWriting && !isEditing ? "opacity-50 cursor-not-allowed" : ""}
                 svg={isEditing ? svgs.iconCheck : svgs.edit}
                 text=""
-                title={isEditing ? t("save-changes-tooltip") : t("edit-exercise-tooltip")}
-                action={handleEdit}
+                title={
+                  isEditing
+                    ? t("save-changes-tooltip")
+                    : busyWriting
+                      ? busyMessage(busyWriting, t)
+                      : t("edit-exercise-tooltip")
+                }
+                action={
+                  busyWriting && !isEditing
+                    ? () => toast(busyMessage(busyWriting, t), { icon: "⏳" })
+                    : handleEdit
+                }
               />
               <SimpleButton
                 extraClass=""
@@ -615,6 +729,7 @@ function ExerciseCard({
                     toast.success(t("exerciseDeleted"), { id: toastId });
 
                     await fetchExercises();
+                    await getSyllabus();
                   } catch (error) {
                     toast.error(t("errorDeletingExercise"), {
                       id: toastId,

@@ -39,6 +39,7 @@ import {
 } from "./lib";
 import {
   IStore,
+  Lesson,
   TAgent,
   TAppLoadingError,
   TApprovedSolutionFile,
@@ -91,6 +92,7 @@ import i18n, { syncUiLanguage } from "./i18n";
 import { eventBus } from "@/managers/eventBus";
 import { synchronizeLessonFiles } from "./creator";
 import { needsCloudCompiler } from "./lessonKind";
+import { findLessonForStep } from "./stepActivity";
 
 type TFile = {
   name: string;
@@ -1797,79 +1799,65 @@ The user's set up the application in "${language}" language, give your feedback 
     }
     set({ syllabus });
 
-    // Recover pending translations from syllabus, but ONLY if files don't exist yet
+    // Recover the translations still running after a reload. A language this
+    // tab already tracks is left alone: its counter follows the socket events,
+    // and the syllabus is refreshed many times while it runs.
     if (syllabus?.lessons) {
-      const { exercises } = get();
-      const pendingTranslations: TLanguageTranslation[] = [];
+      const { exercises, pendingTranslations: tracked } = get();
+      const trackedCodes = new Set(tracked.map((t) => t.code));
+      const lessons: Lesson[] = syllabus.lessons;
 
-      // Collect all languages that were started according to syllabus
+      // The README languages of each lesson's folder, from the step list.
+      // A file in the folder is the source of truth: it counts as done even
+      // when the syllabus never got its completedAt.
+      const readmeLanguagesByLesson = new Map<Lesson, Set<string>>();
+      exercises.forEach((ex: TExercise) => {
+        const lesson = findLessonForStep(lessons, ex.slug);
+        if (!lesson) return;
+        const languages = new Set(Object.keys(ex.translations || {}));
+        const hasReadmeMd = ex.files?.some((f: TFile) =>
+          f.name === "README.md" || f.name.endsWith("/README.md")
+        );
+        if (hasReadmeMd) languages.add("en");
+        readmeLanguagesByLesson.set(lesson, languages);
+      });
+
+      // A lesson is still translating into a language when it was started,
+      // has not finished or failed, and its README is not there yet.
+      const isStillTranslating = (lesson: Lesson, lang: string) => {
+        const entry = lesson.translations?.[lang];
+        if (!entry?.startedAt || entry.completedAt || entry.error) return false;
+        const readmeLanguages = readmeLanguagesByLesson.get(lesson);
+        const hasFile =
+          readmeLanguages?.has(lang) ||
+          ((lang === "en" || lang === "us") &&
+            (readmeLanguages?.has("en") || readmeLanguages?.has("us")));
+        return !hasFile;
+      };
+
       const languagesInProgress = new Set<string>();
-
-      syllabus.lessons.forEach((lesson: any) => {
-        if (lesson.translations) {
-          Object.entries(lesson.translations).forEach(([lang, trans]: [string, any]) => {
-            // If translation was started (has startedAt), track it
-            if (trans.startedAt && !trans.completedAt) {
-              languagesInProgress.add(lang);
-            }
-          });
-        }
-      });
-
-
-      // For each language that was started, check if files actually exist
-      // Strategy: Files are the source of truth (primary), completedAt is backup (secondary)
-      // This ensures resilience: if syllabus update fails but file exists, we still detect completion
-      // The ex.translations object comes from backend and is based on actual README files,
-      // so checking ex.translations[lang] is equivalent to checking file existence
-
-      let langCompletionRate: Record<string, { pendingCount: number, totalCount: number }> = {}
-
-      languagesInProgress.forEach(lang => {
-        langCompletionRate[lang] = { pendingCount: 0, totalCount: syllabus.lessons.length }
-        const allHaveTranslation = exercises.every((ex: TExercise) => {
-          // PRIORITY 1: Check if translation file exists (source of truth)
-          // The translations object comes from backend endpoint that detects README files
-          const hasFile = ex.translations && ex.translations[lang];
-
-          // Special case for English: README.md (without language code) is the English translation
-          if (lang === "en" && !hasFile) {
-            // Fallback: check if README.md exists in files array
-            const hasReadmeMd = ex.files && ex.files.some((f: TFile) =>
-              f.name === "README.md" || f.name.endsWith("/README.md")
-            );
-            if (hasReadmeMd) { return true }
-            else { langCompletionRate[lang].pendingCount++; }
+      lessons.forEach((lesson) => {
+        Object.keys(lesson.translations || {}).forEach((lang) => {
+          if (!trackedCodes.has(lang) && isStillTranslating(lesson, lang)) {
+            languagesInProgress.add(lang);
           }
-
-          langCompletionRate[lang].pendingCount++;
-
-          // File existence is the source of truth
-          // If file doesn't exist, translation is not complete (even if completedAt exists in syllabus)
-          // This ensures consistency: if file was deleted or upload failed, we detect it correctly
-          return hasFile;
         });
-
-        if (!allHaveTranslation) {
-          // Files don't exist yet, so it's truly pending
-          const firstTransWithLang = syllabus.lessons.find((l: any) =>
-            l.translations && l.translations[lang]
-          );
-
-          pendingTranslations.push({
-            code: lang,
-            status: "translating",
-            startedAt: firstTransWithLang?.translations[lang]?.startedAt || Date.now(),
-            completedExercises: langCompletionRate[lang].pendingCount,
-            totalExercises: langCompletionRate[lang].totalCount,
-          });
-        } else {
-          console.log(`Translation for ${lang} is complete (all files exist), not adding to pending`);
-        }
       });
 
-      if (pendingTranslations.length > 0) {
-        set({ pendingTranslations });
+      const recovered: TLanguageTranslation[] = [];
+      languagesInProgress.forEach((lang) => {
+        const pending = lessons.filter((lesson) => isStillTranslating(lesson, lang));
+        recovered.push({
+          code: lang,
+          status: "translating",
+          startedAt: pending[0]?.translations?.[lang]?.startedAt || Date.now(),
+          completedExercises: lessons.length - pending.length,
+          totalExercises: lessons.length,
+        });
+      });
+
+      if (recovered.length > 0) {
+        set({ pendingTranslations: [...get().pendingTranslations, ...recovered] });
       }
     }
 

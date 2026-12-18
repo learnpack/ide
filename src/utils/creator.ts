@@ -44,7 +44,23 @@ export const deleteExercise = async (slug: string) => {
   }
 };
 
-export const renameExercise = async (slug: string, newSlug: string) => {
+/**
+ * Renames or renumbers a step. The server moves its folder and keeps the
+ * syllabus and the sidebar pointing at it.
+ * @param slug - The current step folder.
+ * @param newSlug - The new folder, "03-name" or "03.1-name".
+ * @param title - The new name as typed (case and accents), when it changed.
+ * @param titleLanguage - The language the name was typed in.
+ * @returns The server response. It throws on 400, 404 and 409; the 409 body
+ * carries `code` (STEP_BUSY, STEP_EXISTS) and, for STEP_BUSY, `reason` and
+ * `languages`.
+ */
+export const renameExercise = async (
+  slug: string,
+  newSlug: string,
+  title?: string,
+  titleLanguage?: string
+) => {
   try {
     const courseSlug = getSlugFromPath();
     const response = await axios.put(
@@ -54,6 +70,8 @@ export const renameExercise = async (slug: string, newSlug: string) => {
       {
         slug,
         newSlug,
+        title,
+        titleLanguage,
       }
     );
     return response.data;

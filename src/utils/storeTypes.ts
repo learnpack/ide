@@ -227,6 +227,15 @@ export interface Lesson {
   duration?: number;
   generated?: boolean;
   status?: "PENDING" | "GENERATING" | "DONE" | "ERROR";
+  // Per language: the generation or translation job that writes its README.
+  translations?: {
+    [language: string]: {
+      completionId: number;
+      startedAt: number;
+      completedAt?: number;
+      error?: boolean;
+    };
+  };
 }
 
 export interface ParsedLink {
