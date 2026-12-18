@@ -3,7 +3,7 @@ import React, { useEffect, useState } from "react";
 import useStore from "../../utils/store";
 import CreatorSocket from "../../managers/creatorSocket";
 import ProgressBar from "../composites/ProgressBar/ProgressBar";
-import { DEV_MODE, slugify } from "../../utils/lib";
+import { DEV_MODE } from "../../utils/lib";
 import SimpleButton from "../mockups/SimpleButton";
 import {
   continueGenerating,
@@ -14,6 +14,7 @@ import "./RealtimeLesson.css";
 import { svgs } from "../../assets/svgs";
 import { Lesson, TGenerationMode } from "../../utils/storeTypes";
 import CustomDropdown from "../CustomDropdown";
+import { findLessonForStep } from "@/utils/stepActivity";
 const socketClient = new CreatorSocket(DEV_MODE ? "http://localhost:3000" : "");
 
 const BigRigoMessage = ({
@@ -74,10 +75,9 @@ export default function RealtimeLesson() {
 
     
   const currentSlug = getCurrentExercise()?.slug;
-  const currentLesson = syllabus.lessons?.find((lesson) => {
-    const slug = slugify(lesson.id + "-" + lesson.title);
-    return slug === currentSlug;
-  });
+  const currentLesson = currentSlug
+    ? findLessonForStep(syllabus.lessons, currentSlug)
+    : undefined;
     const lesson = currentLesson || null; 
 
     setLesson(lesson);

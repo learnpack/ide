@@ -10,7 +10,6 @@ import {
   debounce,
   getComponentsInfo,
   getSlugFromPath,
-  slugify,
   TokenExpiredError,
 } from "../../utils/lib";
 import { svgs } from "../../assets/svgs";
@@ -30,6 +29,7 @@ import {
   type Message,
 } from "../../managers/conversationManager";
 import { Icon } from "../Icon";
+import { findLessonForStep } from "@/utils/stepActivity";
 
 export const DIFF_SEPARATOR = "---SEPARATOR---";
 
@@ -419,10 +419,10 @@ ${args.content}
         const currentExercise = useStore.getState().getCurrentExercise();
         const syllabus = useStore.getState().syllabus;
 
-        const lesson = syllabus?.lessons?.find((lesson) => {
-          const slug = slugify(lesson.id + "-" + lesson.title);
-          return slug === currentExercise.slug;
-        });
+        const lesson = findLessonForStep(
+          syllabus?.lessons,
+          currentExercise.slug
+        );
 
         console.log("ARGS", args);
 

@@ -19,6 +19,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { findLessonForStep } from "@/utils/stepActivity";
 
 const ContinueButton = () => {
   const { t } = useTranslation();
@@ -564,12 +565,14 @@ const AddVideoButton = () => {
   const videoTutorial = useStore((s) => s.videoTutorial);
   const setOpenedModals = useStore((s) => s.setOpenedModals);
   const syllabus = useStore((s) => s.syllabus);
-  const currentExercisePosition = useStore((s) => s.currentExercisePosition);
+  const currentSlug = useStore((s) => s.getCurrentExercise()?.slug);
   const { t } = useTranslation();
 
-  const lesson = syllabus.lessons
-    ? syllabus.lessons[Number(currentExercisePosition)]
-    : null;
+  // By folder, not by position: the syllabus order can differ from the
+  // folders' after steps are added or renumbered.
+  const lesson = currentSlug
+    ? findLessonForStep(syllabus.lessons, currentSlug)
+    : undefined;
 
   if (lesson && !lesson.generated) {
     return null;

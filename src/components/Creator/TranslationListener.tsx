@@ -19,7 +19,19 @@ export default function TranslationListener() {
   const setPendingTranslations = useStore((state) => state.setPendingTranslations);
   const fetchExercises = useStore((state) => state.fetchExercises);
   const getSidebar = useStore((state) => state.getSidebar);
+  const getSyllabus = useStore((state) => state.getSyllabus);
   const processedBufferRef = useRef(false);
+  const syllabusRefreshRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // The syllabus says which steps are being translated, and the step cards
+  // only allow renaming an idle step. One refresh after a burst of events.
+  const refreshSyllabusSoon = useCallback(() => {
+    if (syllabusRefreshRef.current) clearTimeout(syllabusRefreshRef.current);
+    syllabusRefreshRef.current = setTimeout(() => {
+      syllabusRefreshRef.current = null;
+      getSyllabus();
+    }, 1500);
+  }, [getSyllabus]);
 
   // Helper function to process completion (wrapped in useCallback)
   const processTranslationCompletion = useCallback((
@@ -125,7 +137,12 @@ export default function TranslationListener() {
       return;
     }
 
+    const handleTranslationProgress = (data: { status?: string }) => {
+      if (data.status === "initiated") refreshSyllabusSoon();
+    };
+
     const handleTranslationCompleted = async (data: { exercise: string; language: string }) => {
+      refreshSyllabusSoon();
       const { language: langCode } = data;
       const currentPending = useStore.getState().pendingTranslations;
       
@@ -142,6 +159,7 @@ export default function TranslationListener() {
 
     const handleTranslationError = (data: { exercise: string; language?: string; error: string }) => {
       
+      refreshSyllabusSoon();
       const { language: langCode, error: errorMsg } = data;
       if (langCode) {
         const currentPending = useStore.getState().pendingTranslations;
@@ -155,20 +173,23 @@ export default function TranslationListener() {
     };
 
     socketClient.connect();
+    socketClient.on("translation-progress", handleTranslationProgress);
     socketClient.on("translation-completed", handleTranslationCompleted);
     socketClient.on("translation-error", handleTranslationError);
     socketClient.emit("register", { courseSlug: config.config.slug });
 
     return () => {
+      socketClient.off("translation-progress", handleTranslationProgress);
       socketClient.off("translation-completed", handleTranslationCompleted);
       socketClient.off("translation-error", handleTranslationError);
       socketClient.disconnect();
+      if (syllabusRefreshRef.current) clearTimeout(syllabusRefreshRef.current);
       // Clear buffer on cleanup
       eventBuffer.length = 0;
       processedBufferRef.current = false;
     };
     // eslint-disable-next-line
-  }, [config?.config?.slug, processTranslationCompletion, setPendingTranslations, t]);
+  }, [config?.config?.slug, processTranslationCompletion, setPendingTranslations, refreshSyllabusSoon, t]);
 
   return null; // Component without UI, only logic
 }
