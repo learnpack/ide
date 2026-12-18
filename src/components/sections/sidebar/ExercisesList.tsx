@@ -21,6 +21,11 @@ import { RigoMessage } from "@/components/Creator/RealtimeImage";
 import { AutoResizeTextarea } from "@/components/composites/AutoResizeTextarea/AutoResizeTextarea";
 import TelemetryManager from "@/managers/telemetry";
 import { Icon } from "@/components/Icon";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { LessonSearch } from "./LessonSearch";
 import { getLessonsLoad } from "./lessonsLoad";
 import { getLessonKind, hasQuestions, isCodeChallenge } from "@/utils/lessonKind";
@@ -667,13 +672,20 @@ function ExerciseCard({
           <LessonStatusIcon kind={lessonKind} done={isDone} />
         )}
         {mode === "creator" && busyWriting && !isEditing && (
-          <span className="d-flex align-center svg-gray" title={busyMessage(busyWriting, t)}>
-            <Icon
-              name={busyWriting.reason === "translating" ? "Languages" : "RefreshCw"}
-              size={16}
-              className="animate-pulse"
-            />
-          </span>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span className="d-flex align-center svg-gray">
+                <Icon
+                  name={busyWriting.reason === "translating" ? "Languages" : "RefreshCw"}
+                  size={16}
+                  className="animate-pulse"
+                />
+              </span>
+            </TooltipTrigger>
+            <TooltipContent className="max-w-[200px]" side="top">
+              <p className="whitespace-normal break-words">{busyMessage(busyWriting, t)}</p>
+            </TooltipContent>
+          </Tooltip>
         )}
         {mode === "creator" &&
           (!foundInSyllabus ||
