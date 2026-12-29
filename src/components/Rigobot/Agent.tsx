@@ -16,7 +16,11 @@ import { svgs } from "../../assets/svgs";
 import useStore from "../../utils/store";
 import { Loader } from "../composites/Loader/Loader";
 import { Markdowner } from "../composites/Markdowner/Markdowner";
-import { formatInitialMessage, slugToTitle } from "./utils";
+import {
+  formatInitialMessage,
+  removeEmptyBotMessages,
+  slugToTitle,
+} from "./utils";
 import toast from "react-hot-toast";
 import {
   validateRigobotToken,
@@ -123,6 +127,9 @@ export const AgentTab = () => {
   useEffect(() => {
     const initializeMessages = () => {
       let messagesToLoad: Message[] = [];
+      // The step can change with an answer on its way: its placeholder has to stay.
+      const cleanMessages = (saved: Message[]) =>
+        isGenerating ? saved : removeEmptyBotMessages(saved);
 
       // Try localStorage first (if available and not localhost)
       if (environment !== "localhost") {
@@ -134,8 +141,8 @@ export const AgentTab = () => {
           );
           const savedConversation =
             ConversationManager.getConversation(conversationKey);
-          if (savedConversation && savedConversation.messages.length > 0) {
-            messagesToLoad = savedConversation.messages;
+          if (savedConversation) {
+            messagesToLoad = cleanMessages(savedConversation.messages);
           }
           console.log("SAVED CONVERSATION", savedConversation);
         } catch (error) {
@@ -148,11 +155,13 @@ export const AgentTab = () => {
         const storeMessages = exerciseMessages[Number(currentExercisePosition)];
         if (storeMessages && storeMessages.length > 0) {
           console.log("STORE MESSAGES", storeMessages);
-          messagesToLoad = storeMessages.map((msg) => ({
-            type: msg.type as "user" | "bot",
-            text: msg.text,
-            timestamp: (msg as any).timestamp || Date.now(),
-          }));
+          messagesToLoad = cleanMessages(
+            storeMessages.map((msg) => ({
+              type: msg.type as "user" | "bot",
+              text: msg.text,
+              timestamp: (msg as any).timestamp || Date.now(),
+            }))
+          );
         }
       }
 
@@ -521,6 +530,20 @@ ${args.content}
     return `You are a helpful tutor with many years of experience teaching students. Keep your messages short and concise. Help the user when needed, but don't provide direct answer, try to make the user think about the problem and how to solve it. This is the user message: ${message}`;
   };
 
+  const finishAnswer = (success: boolean) => {
+    setIsGenerating(false);
+    setMessages((prev) => {
+      const answered = removeEmptyBotMessages(prev);
+      const lastMessage = answered[answered.length - 1];
+      if (success && lastMessage?.type === "bot") return answered;
+
+      return [
+        ...answered,
+        { type: "bot", text: t("chat-answer-error"), timestamp: Date.now() },
+      ];
+    });
+  };
+
   const processUserMessage = debounce(async () => {
     const message = userMessage.current;
 
@@ -616,7 +639,7 @@ ${args.content}
         },
         onComplete: (success: boolean, data: any) => {
           console.log("Agent completed:", success, data);
-          setIsGenerating(false);
+          finishAnswer(success);
 
           if (success) {
             aiInteraction.ended_at = Date.now();
@@ -642,8 +665,7 @@ ${args.content}
       agentJob.run();
     } catch (error) {
       console.error("Error starting agent loop:", error);
-      setIsGenerating(false);
-      toast.error("Error starting agent conversation");
+      finishAnswer(false);
     }
   }, 200);
 

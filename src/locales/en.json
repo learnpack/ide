@@ -176,6 +176,7 @@
     "forgot-password": "Forgot your password? ",
     "recover-it-here": "Recover it here",
     "chat-initial-message": "Hello **{userName}**, I see you are in the step **{stepSlug}**, I already have access to your code. How can I help you today?",
+    "chat-answer-error": "I couldn't answer your message right now. Please try again in a few minutes.",
     "missing-rigobot-user": "Missing Rigobot user",
     "missing-rigobot-user-text": "It appears that you didn't accept Rigobot's invitation yet. Learnpack uses Rigobot AI under the hood, if you want to use the fabulous Learnpack Tutor, please accept Rigobot invitation!",
     "accept-now": "Accept now",
