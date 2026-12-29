@@ -20,6 +20,14 @@ export const formatInitialMessage = (
     .replace("{stepSlug}", stepSlug);
 };
 
+/**
+ * An empty bot message is the placeholder of an answer on its way, and the chat shows it as
+ * "thinking". Once nothing is on its way, it has to go, or it stays "thinking" forever.
+ */
+export const removeEmptyBotMessages = <T extends { type: string; text: string }>(
+  messages: T[]
+): T[] => messages.filter((message) => message.type !== "bot" || message.text);
+
 export const slugToTitle = (slug: string, uppercase = true) => {
   // Replace all - and _ with spaces and capitalize the first letter of each word
 
