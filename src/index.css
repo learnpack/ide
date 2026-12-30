@@ -190,6 +190,11 @@ pre {
   border-radius: 0px !important;
 }
 
+/* The global Inter rule would otherwise apply to the spans added by the syntax highlighter */
+pre code * {
+  font-family: inherit;
+}
+
 code:not(pre code) {
   padding: 2px 6px;
   border-radius: 5px;
